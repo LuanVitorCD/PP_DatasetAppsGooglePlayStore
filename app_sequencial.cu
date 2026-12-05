@@ -1,8 +1,6 @@
-
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <stdarg.h>
 #include <math.h>
 #include <time.h>
 
@@ -15,7 +13,7 @@
 #define NUM_FEATURES 5
 #define SIGMA 0.25f
 
-// Nomes reais das 33 categorias do googleplaystore.csv (em ordem decrescente de tamanho)
+// Nomes reais das 33 categorias do googleplaystore.csv (em ordem decrescente)
 const char *NOMES_PADRAO[33] = {
     "FAMILY", "GAME", "TOOLS", "PRODUCTIVITY", "MEDICAL",
     "COMMUNICATION", "FINANCE", "SPORTS", "PHOTOGRAPHY", "LIFESTYLE",
@@ -26,14 +24,14 @@ const char *NOMES_PADRAO[33] = {
     "PARENTING", "EVENTS", "BEAUTY"
 };
 
-// Quantidade de apps por categoria no googleplaystore.csv (soma = 8949)
+// Quantidade de apps por categoria no dataset original (soma = 8949)
 const int QTD_PADRAO[33] = {
     1747, 1097, 734, 351, 350, 328, 323, 319, 314, 303, 297,
     284,  259,  233, 226, 178, 172, 159, 149, 147, 118, 109,
     100,  89,   82,  76,  75,  73,  62,  58,  50,  45,  42
 };
 
-// Dados globais do dataset (estrutura similar ao projeto anterior)
+// Dados globais do dataset
 int total_apps = 0;
 int num_cats = 0;
 float *features = NULL;     // Vetor achatado: total_apps * NUM_FEATURES
@@ -42,109 +40,13 @@ int cat_inicio[MAX_CATS];   // Indice inicial de cada categoria
 int cat_fim[MAX_CATS];      // Indice final exclusivo de cada categoria
 char nomes_cats[MAX_CATS][40];
 
-// Resultados finais
+// Resultados por app e estatisticas por categoria
 float *saturacao = NULL;
 double sat_media[MAX_CATS];
 double sat_maior[MAX_CATS];
 double sat_menor[MAX_CATS];
 
-// =============================================================================
-// FORMATACAO DA SAIDA
-// =============================================================================
-#define LARGURA 88
-
-// Anel de buffers: permite varias chamadas de num()/barra() no mesmo printf
-static char *buffer_anel(void)
-{
-    static char buffers[32][64];
-    static int prox = 0;
-    char *b = buffers[prox];
-    prox = (prox + 1) % 32;
-    return b;
-}
-
-// Numero no padrao brasileiro (1.234.567,89), nunca em notacao cientifica
-const char *num(double v, int casas)
-{
-    char tmp[64];
-    char *out = buffer_anel();
-    snprintf(tmp, sizeof(tmp), "%.*f", casas, fabs(v));
-
-    char *ponto = strchr(tmp, '.');
-    int len_int = ponto ? (int)(ponto - tmp) : (int)strlen(tmp);
-
-    int o = 0;
-    if (v < 0) out[o++] = '-';
-    for (int i = 0; i < len_int; i++) {
-        if (i > 0 && (len_int - i) % 3 == 0) out[o++] = '.';
-        out[o++] = tmp[i];
-    }
-    if (ponto) {
-        out[o++] = ',';
-        strcpy(out + o, ponto + 1);
-    } else {
-        out[o] = '\0';
-    }
-    return out;
-}
-
-// Barra horizontal proporcional (fracao de 0 a 1); qualquer valor > 0 mostra 1 '#'
-const char *barra(double fracao, int largura)
-{
-    char *out = buffer_anel();
-    int n = (int)(fracao * largura + 0.5);
-    if (fracao > 0.0 && n < 1) n = 1;
-    if (n > largura) n = largura;
-    for (int i = 0; i < n; i++) out[i] = '#';
-    out[n] = '\0';
-    return out;
-}
-
-void linha(char c)
-{
-    for (int i = 0; i < LARGURA; i++) putchar(c);
-    putchar('\n');
-}
-
-void cabecalho(const char *subtitulo)
-{
-    linha('=');
-    printf("  ANALISE DE DADOS - GOOGLE PLAY STORE\n");
-    printf("  %s\n", subtitulo);
-    linha('=');
-}
-
-void secao(int n, const char *fmt, ...)
-{
-    printf("\n[%d] ", n);
-    va_list ap;
-    va_start(ap, fmt);
-    vprintf(fmt, ap);
-    va_end(ap);
-    putchar('\n');
-    linha('-');
-}
-
-// Linha "  Rotulo ........ valor" com os valores alinhados
-void campo(const char *rotulo, const char *fmt, ...)
-{
-    int len = (int)strlen(rotulo);
-    printf("  %s ", rotulo);
-    for (int i = len; i < 24; i++) putchar('.');
-    putchar(' ');
-
-    va_list ap;
-    va_start(ap, fmt);
-    vprintf(fmt, ap);
-    va_end(ap);
-    putchar('\n');
-}
-
-// =============================================================================
-// DADOS
-// =============================================================================
-
-// Medicao de tempo em milissegundos (POSIX clock_gettime)
+// Medicao de tempo em milissegundos
 double tempo_atual_ms(void)
 {
     struct timespec ts;
@@ -152,11 +54,7 @@ double tempo_atual_ms(void)
     return (double)ts.tv_sec * 1000.0 + (double)ts.tv_nsec / 1000000.0;
 }
 
-// Carrega o arquivo pre-processado (dados_playstore.txt)
-// Formato esperado:
-//   Linha 1: N NUM_CATS
-//   Proximas NUM_CATS linhas: NOME_CATEGORIA inicio fim
-//   Proximas N linhas: cat_id f0 f1 f2 f3 f4
+// Le o arquivo pre-processado e expande os dados conforme o multiplicador
 int ler_arquivo(const char *caminho, int mult)
 {
     FILE *fp = fopen(caminho, "r");
@@ -179,6 +77,7 @@ int ler_arquivo(const char *caminho, int mult)
 
     float *base_feat = (float *)malloc((size_t)n_base * NUM_FEATURES * sizeof(float));
     int *base_cat = (int *)malloc((size_t)n_base * sizeof(int));
+
     if (base_feat == NULL || base_cat == NULL) {
         free(base_feat);
         free(base_cat);
@@ -202,7 +101,7 @@ int ler_arquivo(const char *caminho, int mult)
     }
     fclose(fp);
 
-    // Expande o dataset mantendo todos os apps da mesma categoria contiguos
+    // Mantem os apps da mesma categoria contiguos na memoria
     total_apps = n_base * mult;
     features = (float *)malloc((size_t)total_apps * NUM_FEATURES * sizeof(float));
     app_cat = (int *)malloc((size_t)total_apps * sizeof(int));
@@ -228,11 +127,12 @@ int ler_arquivo(const char *caminho, int mult)
     return 1;
 }
 
-// Gera dados simulados preservando os nomes e tamanhos reais das 33 categorias
+// Gera dados simulados mantendo os nomes e proporcoes reais das 33 categorias
 void gerar_dados_simulados(int mult)
 {
     num_cats = 33;
     total_apps = 0;
+
     for (int c = 0; c < num_cats; c++) {
         total_apps += QTD_PADRAO[c] * mult;
         strncpy(nomes_cats[c], NOMES_PADRAO[c], 39);
@@ -243,11 +143,14 @@ void gerar_dados_simulados(int mult)
     app_cat = (int *)malloc((size_t)total_apps * sizeof(int));
     saturacao = (float *)malloc((size_t)total_apps * sizeof(float));
 
-    srand(42); // Semente fixa para garantir os mesmos dados no app paralelo
+    // Semente fixa para garantir os mesmos dados nos scripts paralelos
+    srand(42);
+
     int pos = 0;
     for (int c = 0; c < num_cats; c++) {
         cat_inicio[c] = pos;
         int qtd = QTD_PADRAO[c] * mult;
+
         for (int i = 0; i < qtd; i++) {
             app_cat[pos] = c;
             for (int k = 0; k < NUM_FEATURES; k++) {
@@ -259,11 +162,7 @@ void gerar_dados_simulados(int mult)
     }
 }
 
-// =============================================================================
-// CALCULO
-// =============================================================================
-
-// Calcula a saturacao (KDE Gaussiano) de um aplicativo dentro da sua categoria
+// Calcula a saturacao (KDE Gaussiano) de um app em relacao a sua categoria
 float calcular_saturacao_app(int i, int inicio, int fim)
 {
     const int base_i = i * NUM_FEATURES;
@@ -297,13 +196,14 @@ void calcular_sequencial(void)
     for (int c = 0; c < num_cats; c++) {
         int inicio = cat_inicio[c];
         int fim = cat_fim[c];
+
         for (int i = inicio; i < fim; i++) {
             saturacao[i] = calcular_saturacao_app(i, inicio, fim);
         }
     }
 }
 
-// Consolida estatisticas (media, maior e menor saturacao) por categoria
+// Consolida media, maior e menor saturacao de cada categoria
 void consolidar_estatisticas(void)
 {
     for (int c = 0; c < num_cats; c++) {
@@ -335,11 +235,12 @@ void consolidar_estatisticas(void)
     }
 }
 
-// Salva a referencia da CPU para validacao e calculo de Speedup no app paralelo
+// Salva tempo e resultados da CPU para validacao e speedup nos scripts CUDA
 void salvar_referencia_cpu(double tempo_medio_ms)
 {
     FILE *fp = fopen(ARQUIVO_REF_CPU, "w");
-    if (fp == NULL) return;
+    if (fp == NULL)
+        return;
 
     fprintf(fp, "%d %.6f\n", total_apps, tempo_medio_ms);
     for (int i = 0; i < total_apps; i++) {
@@ -348,9 +249,6 @@ void salvar_referencia_cpu(double tempo_medio_ms)
     fclose(fp);
 }
 
-// =============================================================================
-// PROGRAMA PRINCIPAL
-// =============================================================================
 int main(int argc, char *argv[])
 {
     const char *arquivo = (argc > 1) ? argv[1] : ARQUIVO_PADRAO;
@@ -373,7 +271,7 @@ int main(int argc, char *argv[])
         snprintf(nome_exibicao, sizeof(nome_exibicao), "googleplaystore.csv [simulado, mult %dx]", mult);
     }
 
-    // Medindo o tempo de execucao sequencial
+    // Medindo o tempo sequencial
     double soma_ms = 0.0;
     for (int r = 0; r < repeticoes; r++) {
         double t0 = tempo_atual_ms();
@@ -386,81 +284,50 @@ int main(int argc, char *argv[])
     consolidar_estatisticas();
     salvar_referencia_cpu(tempo_medio_ms);
 
-    // Identifica maior e menor categoria em carga de trabalho
+    // Contando total de comparacoes (pares)
     long long total_pares = 0;
-    int idx_maior = 0, idx_menor = 0;
-    long long pares_maior = -1, pares_menor = -1;
-
     for (int c = 0; c < num_cats; c++) {
         long long qtd = cat_fim[c] - cat_inicio[c];
-        long long pares = qtd * qtd;
-        total_pares += pares;
-
-        if (pares_maior < 0 || pares > pares_maior) {
-            pares_maior = pares;
-            idx_maior = c;
-        }
-        if (pares_menor < 0 || pares < pares_menor) {
-            pares_menor = pares;
-            idx_menor = c;
-        }
+        total_pares += qtd * qtd;
     }
 
-    // =========================================================================
+    // =====================================================
     // RESULTADOS
-    // =========================================================================
-    cabecalho("MAPA DE SATURACAO (BLUE OCEAN)  |  VERSAO SEQUENCIAL (CPU)");
+    // =====================================================
+    printf("================================================================================\n");
+    printf("                  ANALISE DE DADOS - GOOGLE PLAY STORE\n");
+    printf("                        PROCESSAMENTO SEQUENCIAL\n");
+    printf("================================================================================\n");
 
-    secao(1, "CONFIGURACAO DA EXECUCAO");
-    campo("Arquivo", "%s", nome_exibicao);
-    campo("Metodo de separacao", "Sequencial, uma categoria apos a outra");
-    campo("Threads", "1 (CPU, 1 nucleo)");
-    campo("Apps analisados", "%s", num(total_apps, 0));
-    campo("Categorias", "%d", num_cats);
-    campo("Comparacoes (pares)", "%s  (soma de N^2 de cada categoria)", num((double)total_pares, 0));
-    campo("Repeticoes", "%d", repeticoes);
+    printf("Arquivo: %s\n", nome_exibicao);
+    printf("Apps analisados: %d\n", total_apps);
+    printf("Categorias: %d\n", num_cats);
+    printf("Comparacoes (pares): %lld\n", total_pares);
+    printf("Repeticoes: %d\n", repeticoes);
 
-    secao(2, "CARGA: MAIOR x MENOR CATEGORIA");
-    printf("  %-6s %-20s %8s %14s %9s\n", "", "Categoria", "Apps", "Pares", "% Carga");
-    printf("  %-6s %-20s %8s %14s %8s%%\n", "Maior", nomes_cats[idx_maior],
-           num(cat_fim[idx_maior] - cat_inicio[idx_maior], 0),
-           num((double)pares_maior, 0),
-           num(100.0 * pares_maior / total_pares, 2));
-    printf("  %-6s %-20s %8s %14s %8s%%\n", "Menor", nomes_cats[idx_menor],
-           num(cat_fim[idx_menor] - cat_inicio[idx_menor], 0),
-           num((double)pares_menor, 0),
-           num(100.0 * pares_menor / total_pares, 2));
-    printf("\n  -> A maior categoria exige %sx mais comparacoes que a menor.\n",
-           num((double)pares_maior / pares_menor, 2));
+    printf("\nSATURACAO POR CATEGORIA:\n");
+    printf("--------------------------------------------------------------------------------\n");
+    printf("%-20s %8s %12s %10s %10s %10s\n",
+           "Categoria", "Apps", "Pares", "Media", "Maior", "Menor");
+    printf("--------------------------------------------------------------------------------\n");
 
-    secao(3, "SATURACAO POR CATEGORIA");
-    printf("  %-19s %6s %11s %8s %8s %8s %7s  %s\n",
-           "Categoria", "Apps", "Pares", "Sat.Med", "Sat.Max", "Sat.Min", "% Carga", "Carga relativa");
-    linha('-');
     for (int c = 0; c < num_cats; c++) {
         long long qtd = cat_fim[c] - cat_inicio[c];
         long long pares = qtd * qtd;
-        printf("  %-19s %6s %11s %8s %8s %8s %6s%%  %s\n",
-               nomes_cats[c], num((double)qtd, 0), num((double)pares, 0),
-               num(sat_media[c], 2), num(sat_maior[c], 2), num(sat_menor[c], 2),
-               num(100.0 * pares / total_pares, 2),
-               barra((double)pares / pares_maior, 12));
+        printf("%-20s %8lld %12lld %10.2f %10.2f %10.2f\n",
+               nomes_cats[c], qtd, pares, sat_media[c], sat_maior[c], sat_menor[c]);
     }
-    linha('-');
-    printf("  %-19s %6s %11s %8s %8s %8s %6s%%\n",
-           "TOTAL", num(total_apps, 0), num((double)total_pares, 0), "", "", "", "100,00");
-    printf("\n  Legenda: Sat. = saturacao (soma do KDE Gaussiano, sigma = 0,25)\n");
-    printf("           Med = media | Max = app mais saturado (Red Ocean) | Min = menos saturado (Blue Ocean)\n");
-    printf("           %% Carga = parcela das comparacoes totais | barra = carga em relacao a %s\n",
-           nomes_cats[idx_maior]);
+    printf("--------------------------------------------------------------------------------\n");
 
-    secao(4, "TEMPO DE EXECUCAO (MEDIA DE %d REPETICOES)", repeticoes);
-    campo("Tempo medio (CPU)", "%s ms  (%s s)", num(tempo_medio_ms, 3), num(tempo_medio_ms / 1000.0, 6));
-    campo("Referencia salva em", "%s  (usada pelo app_paralelo)", ARQUIVO_REF_CPU);
-    linha('=');
+    printf("\nTEMPO MEDIO SEQUENCIAL: %.3f ms (%.6f segundos)\n",
+           tempo_medio_ms, tempo_medio_ms / 1000.0);
+    printf("Referencia salva em: %s\n", ARQUIVO_REF_CPU);
+    printf("================================================================================\n");
 
+    // Liberando memoria
     free(features);
     free(app_cat);
     free(saturacao);
+
     return 0;
 }
