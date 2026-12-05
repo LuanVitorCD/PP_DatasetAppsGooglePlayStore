@@ -1,215 +1,113 @@
 <div align="center">
 
-# 🌊 Blue Ocean na Play Store
+# Blue Ocean na Play Store
 ### Mapa de Saturação de Mercado com CUDA C
 
-**ADR · Aplicação em CUDA C com paralelismo em GPU usando dataset real**
+**ADR: Aplicação C c/ paralelismo CUDA usando dataset real**
 
 ![CUDA](https://img.shields.io/badge/CUDA-C-76B900?style=for-the-badge&logo=nvidia&logoColor=white)
 ![GPU](https://img.shields.io/badge/GPU-Tesla%20T4-76B900?style=for-the-badge&logo=nvidia&logoColor=white)
 ![Colab](https://img.shields.io/badge/Google-Colab-F9AB00?style=for-the-badge&logo=googlecolab&logoColor=white)
 ![Status](https://img.shields.io/badge/status-aceito-2ea44f?style=for-the-badge)
 
-| Speedup total | Speedup só do cálculo | Ganho do balanceamento | Validação |
+| Speedup Total | Speedup (Só Cálculo) | Ganho do Balanceamento | Validação vs CPU |
 |:---:|:---:|:---:|:---:|
-| **164x** | **271x** | **1.018x** | **100% correto** |
+| **81,59x** | **105,49x** | **275,92x** | **0 divergências** |
 
 </div>
 
 ---
 
 ## Status
-**Aceito**
+Aceito
 
 ## Data
-2026-11-29
-
----
+2026-12-06
 
 ## Contexto
-
-Este programa é o trabalho 2 da matéria de Programação Paralela. Ele foi escrito em **CUDA C** e roda numa **GPU NVIDIA Tesla T4** no **Google Colab**. O objetivo é analisar o dataset real da **Google Play Store** (`googleplaystore.csv`) e encontrar oportunidades de mercado: os *Blue Oceans*, nichos onde há poucos apps parecidos, em oposição aos *Red Oceans*, onde a concorrência é saturada.
-
-Cada aplicativo é descrito por **5 características normalizadas**. A saturação de um app é calculada por uma **estimativa de densidade com kernel gaussiano (KDE)**, comparando o app com todos os outros da mesma categoria:
-
-$$
-\text{sat}(i) = \sum_{j \,\in\, \text{categoria}(i)} \exp\left(-\frac{\lVert x_i - x_j \rVert^2}{2\sigma^2}\right), \qquad \sigma = 0{,}25
-$$
-
-O custo é **O(N²) por categoria**. O desafio de paralelismo vem do próprio dataset, porque as categorias têm tamanhos muito diferentes:
-
-| Categoria | Apps | Comparações (N²) | % do trabalho total |
-|:---|---:|---:|---:|
-| **FAMILY** (maior) | 1.747 | 3.052.009 | **50,06%** |
-| **BEAUTY** (menor) | 42 | 1.764 | 0,03% |
-| **Total · 33 categorias** | **8.949** | **6.096.301** | 100% |
-
-> **A maior categoria exige 1.730x mais comparações que a menor.** Sozinha, ela responde por metade de todo o trabalho. Uma divisão ingênua do trabalho deixaria uma única thread carregando o programa inteiro.
-
----
+Como parte do trabalho 2 da matéria de Programação Paralela, esse programa utilizará a linguagem de programação C, com paralelismo usando a tecnologia CUDA em uma máquina no Google Colab com GPU T4, com intuito de analisar um dataset de aplicativos do Google Play Store.
 
 ## Decisão
+Decidimos utilizar a linguagem C para aproveitar os ensinamentos já passados em aula e tecnologia CUDA, deixando para realizar a execução em nuvem com o Google Colab, por conta da familiaridade do grupo com Nvidia e interesse pelo potencial extremo de speedup, como visto e discutido em aula, para paralelizar processos.
 
-Decidimos usar **CUDA C**, aproveitando a base em C do trabalho anterior, e executar na **Tesla T4 do Google Colab**, que oferece GPU NVIDIA sem precisar de hardware próprio.
-
-A decisão central é a **forma de dividir o trabalho entre as threads**. Implementamos duas versões para comparar:
-
-```mermaid
-flowchart LR
-    D[("8.949 apps<br/>33 categorias")] --> A
-    D --> B
-
-    subgraph A["❌ GPU Desbalanceada (DESB)"]
-        direction TB
-        A1["1 thread por categoria"] --> A2["33 threads ativas<br/>223 ociosas (87%)"]
-        A2 --> A3["1 thread faz 50% do trabalho"]
-    end
-
-    subgraph B["✅ GPU Balanceada (BAL)"]
-        direction TB
-        B1["1 thread por aplicativo"] --> B2["8.949 threads ativas<br/>11 ociosas (0,1%)"]
-        B2 --> B3["thread mais pesada: 0,03% do trabalho"]
-    end
-```
-
-A **versão balanceada** (1 thread por app) é a solução adotada. A desbalanceada foi mantida no código **de propósito, como contraexemplo**, para medir o efeito do *load imbalance*.
-
-### Resultados na Tesla T4 (média de 5 execuções)
-
-| Versão | H2D (ms) | GPU (ms) | D2H (ms) | **Total (ms)** | **Speedup** |
-|:---|---:|---:|---:|---:|---:|
-| CPU Sequencial (SEQ) | — | — | — | 51,323 | 1,00x |
-| GPU Desbalanceada (DESB) | 0,087 | 192,711 | 0,053 | 192,851 | 0,27x |
-| **GPU Balanceada (BAL)** | 0,094 | **0,189** | 0,030 | **0,313** | **163,90x** |
-
-<sub>H2D = cópia CPU → GPU · GPU = tempo de cálculo · D2H = cópia GPU → CPU</sub>
-
-> **A GPU, sozinha, não garante desempenho.** Mal dividida, ela fica **3,75x mais lenta que a CPU**. Com a mesma GPU e o mesmo cálculo, só a mudança na divisão de carga deixa o programa **1.018x mais rápido**.
-
-### Decisões técnicas de apoio
-
-<details>
-<summary><b>1. Apps contíguos por categoria</b> · indexação por <code>cat_inicio</code> e <code>cat_fim</code></summary>
-
-<br>
-
-Os apps de cada categoria ficam em posições seguidas do vetor, e dois índices marcam onde cada categoria começa e termina. Assim, cada thread descobre com duas leituras contra quem precisa se comparar. Além disso, threads vizinhas leem os mesmos dados ao mesmo tempo, o que a GPU atende de uma só vez (*broadcast*).
-</details>
-
-<details>
-<summary><b>2. Características num vetor <code>float</code> achatado</b></summary>
-
-<br>
-
-Um único vetor com 5 valores por app permite uma alocação e uma cópia para a GPU. A precisão `float` é a nativa e rápida da T4, que tem pouca vazão em `double`.
-</details>
-
-<details>
-<summary><b>3. Mesma função de cálculo para CPU e GPU</b> · <code>__host__ __device__</code></summary>
-
-<br>
-
-Garante que CPU e GPU fazem exatamente a mesma conta. Com isso, a comparação de desempenho é justa e a validação compara resultados, não implementações diferentes.
-</details>
-
-<details>
-<summary><b>4. Medição com eventos CUDA</b> · aquecimento e média de repetições</summary>
-
-<br>
-
-Eventos `cudaEvent` separam o tempo em cópia de ida (H2D), cálculo (GPU) e cópia de volta (D2H). Uma execução de aquecimento roda antes, para que a inicialização da GPU não entre na conta. São reportados dois speedups: só do cálculo e total, com as cópias.
-</details>
-
-<details>
-<summary><b>5. Validação automática contra a CPU</b></summary>
-
-<br>
-
-O `app_sequencial` salva a saturação de cada app em `referencia_cpu.txt`. O `app_paralelo` compara cada resultado da GPU usando **erro relativo** e aceita diferenças de até **0,0001**, já que CPU e GPU arredondam ponto flutuante de forma levemente diferente. Resultado: **erro máximo de 0,000000** nas duas versões.
-</details>
-
-<details>
-<summary><b>6. Dados simulados reproduzíveis</b> · semente fixa <code>srand(42)</code></summary>
-
-<br>
-
-Sem o arquivo de dados, o programa gera dados simulados com os **nomes e tamanhos reais** das 33 categorias. O desbalanceamento real fica preservado, e os dois apps geram exatamente os mesmos dados.
-</details>
-
----
+Por questões de simplicidade, será utilizado, inicialmente, somente a branch "main" para agilizar a codificação, com mais branches sendo criadas se o grupo ver necessidade e com tanto os scripts ".cu" quanto o Jupyter notebook ".ipynb" no repositório para caso queira rodar em uma máquina com GPU Nvidia ou Google Colab.
 
 ## Consequências
 
 **Positivo:**
-* A versão balanceada ocupa a GPU de verdade: **8.949 threads ativas** contra 33, e um ganho de **164x** sobre a CPU.
-* O experimento mostra, com números, que **a forma de dividir o trabalho importa mais que o hardware**.
-* A validação automática garante que o ganho de velocidade não custou nenhuma precisão.
-* A solução escala: com o multiplicador de dados (`mult`), o dataset cresce e a GPU continua ocupada.
+* Capacidade de executar milhares de threads simultaneamente nos núcleos CUDA;
+* Excelente performance que pode ultrapassar o que era possível só com CPU;
+* Acessibilidade ao hardware e execução dos scripts via nuvem;
+* Tem uma excelente documentação oficial.
 
 **Negativo:**
-* CUDA exige gerenciar a memória à mão (`cudaMalloc`, `cudaMemcpy`, `cudaFree`), o que é mais trabalhoso que o OpenMP do trabalho 1.
-* A carga por thread ainda varia de 42 a 1.747 comparações. Um warp que cai na fronteira entre duas categorias sofre **divergência**, porque as threads executam laços de tamanhos diferentes. O impacto é pequeno: são no máximo 33 fronteiras para cerca de 280 warps.
-* Para datasets pequenos, as cópias CPU ↔ GPU (~0,12 ms) custam quase o mesmo que o cálculo (0,19 ms).
-* Depende de GPU NVIDIA, e por isso do Google Colab, para quem não tem placa própria.
-* A função `rand()` gera números diferentes no Linux e no Windows. Os dois apps precisam rodar no mesmo ambiente para a validação bater.
-
-### Melhorias futuras
-* **Memória compartilhada (*tiling*)**, para reduzir leituras da memória global em datasets grandes.
-* **Streams CUDA** com `cudaMemcpyAsync`, para sobrepor cópia e cálculo.
-* **Simetria** `sat(i,j) = sat(j,i)`, para cortar o trabalho pela metade.
-
----
+* Código CUDA é proprietário e só executa em GPUs da Nvidia;
+* Exige alocação explícita e cópia manual de dados entre o Host (CPU) e o Device (GPU) que pode piorar o tempo (*overhead*) em caso de dataset menor;
+* Ambiente nuvem sujeito aos limites de tempo de sessão e disponibilidade de GPU do Google Colab.
 
 ## Conformidade
 * O repositório deverá ser público;
 * A aplicação deverá ser devidamente documentada;
 * Manter a etiqueta de *clean code*;
 * Cada commit deverá seguir *conventional commits*;
-* Caso seja criada mais uma branch, ela deverá ser nomeada também seguindo *conventional commits*;
-* Todo resultado da GPU deverá ser **validado contra a versão sequencial** antes de ser reportado;
+* Caso sejam criadas novas branches, as mesmas deverão ser nomeadas também seguindo *conventional commits*;
 * Ao término, o código precisa estar testado e funcional.
-
----
 
 ## Notas
 * **Autores:** Henrique Luan Fritz, Luan Vitor Casali Dallabrida e Lucas Pannebecker Sckenal
-* **Versão:** 1.0
+* **Versão:** 0.1
 * **Changelog:**
-  * **0.1:** Versão inicialmente proposta (GPU desbalanceada vs. balanceada)
-  * **1.0:** Saída padronizada, validação automática e documentação final
+  * 0.1: Versão inicialmente proposta
+
+---
+
+## Metodologia e Resultados Obtidos
+
+Após a limpeza de registros inválidos e duplicados do dataset bruto, a aplicação analisa **8.886 aplicativos válidos distribuídos em 33 categorias**. O índice de saturação de mercado de cada aplicativo é calculado por meio de Estimativa de Densidade por Kernel Gaussiano (KDE) sobre 5 características normalizadas (`Rating`, `Reviews`, `Size`, `Installs` e `Price`), comparando cada aplicativo com todos os demais da mesma categoria ($O(N^2)$ por categoria, totalizando 5.898.990 pares).
+
+Para demonstrar o impacto do particionamento de carga (*load balancing*) em GPU, comparamos a versão sequencial de referência com duas estratégias em CUDA na **Tesla T4** (média de 5 repetições sobre `dados_playstore.txt`):
+* **GPU Desbalanceada (`app_paralelo_desbalanceado.cu`):** 1 thread por categoria (33 threads ativas), mantida como contraexemplo, onde a categoria `FAMILY` (1.717 apps) concentra sozinha 2.948.089 pares (49,98% de toda a carga).
+* **GPU Balanceada (`app_paralelo.cu`):** 1 thread por aplicativo (8.886 threads ativas), distribuindo os cálculos uniformemente entre os núcleos CUDA.
+
+| Versão | Threads Ativas | H2D (ms) | Cálculo GPU (ms) | D2H (ms) | Total (ms) | Speedup vs CPU |
+|:---|---:|---:|---:|---:|---:|---:|
+| CPU Sequencial (`app_sequencial.cu`) | 1 (CPU) | — | — | — | 50,171 | 1,00x |
+| GPU Desbalanceada (`app_paralelo_desbalanceado.cu`) | 33 | 0,097 | 169,542 | 0,054 | 169,693 | 0,30x |
+| **GPU Balanceada (`app_paralelo.cu`)** | **8.886** | **0,106** | **0,476** | **0,033** | **0,615** | **81,59x** |
 
 ---
 
 ## Estrutura do Projeto
 
-```
+```text
 PP_DatasetAppsGooglePlayStore
  ┣ /assets
  ┣ /docs
- ┣ app_sequencial.cu   → versão de referência (CPU, 1 núcleo)
- ┣ app_paralelo.cu     → GPU desbalanceada vs. GPU balanceada
- ┣ app_completo.ipynb  → notebook pronto para o Google Colab
- ┣ dataset.zip
+ ┣ app_sequencial.cu              # Versão sequencial de referência (CPU)
+ ┣ app_paralelo.cu                # Versão paralela balanceada (1 thread por app)
+ ┣ app_paralelo_desbalanceado.cu  # Versão paralela desbalanceada (1 thread por categoria)
+ ┣ app_completo.ipynb             # Notebook completo para execução no Google Colab
+ ┣ dataset.zip                    # Dataset original compactado (googleplaystore.csv)
  ┗ README.md
 ```
 
 ## Preparação dos Dados
-O programa lê o arquivo pré-processado `dados_playstore.txt`, gerado a partir do `googleplaystore.csv`, com o formato:
+O dataset original (`googleplaystore.csv`) está compactado em `dataset.zip`. Antes de executar os códigos em C/CUDA, o notebook realiza a limpeza de registros inválidos/duplicados, normaliza as 5 características entre 0 e 1 e gera o arquivo `dados_playstore.txt` no formato:
 
 ```
 N NUM_CATS
-NOME_CATEGORIA inicio fim      ← uma linha por categoria
-cat_id f0 f1 f2 f3 f4          ← uma linha por app
+NOME_CATEGORIA inicio fim
+cat_id f0 f1 f2 f3 f4
 ```
 
-Se o arquivo não estiver na pasta, os dois programas usam automaticamente **dados simulados**, com os tamanhos reais das 33 categorias.
+Caso `dados_playstore.txt` não esteja presente no diretório, os três programas geram automaticamente dados simulados reproduzíveis (`srand(42)`) preservando as proporções reais das 33 categorias.
 
 ## Como Executar
 
 ### No Google Colab (recomendado)
-1. Abra o `app_completo.ipynb` no Colab;
+1. Abra o `.ipynb` no Google Colab e faça o upload do `googleplaystore.csv` para `/content`;
 2. Ative a GPU em **Ambiente de execução → Alterar o tipo de ambiente → T4 GPU**;
-3. Execute as células em ordem. **O sequencial precisa rodar antes do paralelo**, porque gera a referência usada no speedup e na validação.
+3. Execute as células sequencialmente. O `app_sequencial` deve rodar primeiro para gerar o arquivo `referencia_cpu.txt` usado no cálculo de speedup e na validação numérica.
 
 ### Pelo terminal (Linux com GPU NVIDIA)
 
@@ -218,20 +116,26 @@ Se o arquivo não estiver na pasta, os dois programas usam automaticamente **dad
 nvcc -O3 -arch=sm_75 app_sequencial.cu -o app_sequencial
 ./app_sequencial
 
+# Compilar e executar a versão paralela desbalanceada
+nvcc -O3 -arch=sm_75 app_paralelo_desbalanceado.cu -o app_paralelo_desbalanceado
+./app_paralelo_desbalanceado
+
 # Compilar e executar a versão paralela
 nvcc -O3 -arch=sm_75 app_paralelo.cu -o app_paralelo
 ./app_paralelo
 ```
 
-**Argumentos opcionais:**
+**Parâmetros opcionais via linha de comando:**
 
 ```bash
-./app_sequencial [arquivo|simulado] [multiplicador] [repeticoes]
-./app_paralelo   [arquivo|simulado] [multiplicador] [threads_por_bloco] [repeticoes]
+./app_sequencial                [arquivo|simulado] [multiplicador] [repeticoes]
+./app_paralelo_desbalanceado    [arquivo|simulado] [multiplicador] [threads_por_bloco] [repeticoes]
+./app_paralelo                  [arquivo|simulado] [multiplicador] [threads_por_bloco] [repeticoes]
 
 # Exemplo: dataset 4x maior, 512 threads por bloco, 10 repetições
-./app_sequencial simulado 4 10
-./app_paralelo   simulado 4 512 10
+./app_sequencial             simulado 4 10
+./app_paralelo_desbalanceado simulado 4 512 10
+./app_paralelo               simulado 4 512 10
 ```
 
 ### Referências
