@@ -1,9 +1,7 @@
 <div align="center">
 
-# Blue Ocean na Play Store
-### Mapa de Saturação de Mercado com CUDA C
-
-**ADR: Aplicação C c/ paralelismo CUDA usando dataset real**
+# Análise de Saturação na Google Play Store
+### Paralelismo com NVIDIA CUDA C
 
 ![CUDA](https://img.shields.io/badge/CUDA-C-76B900?style=for-the-badge&logo=nvidia&logoColor=white)
 ![GPU](https://img.shields.io/badge/GPU-Tesla%20T4-76B900?style=for-the-badge&logo=nvidia&logoColor=white)
@@ -12,11 +10,14 @@
 
 | Speedup Total | Speedup (Só Cálculo) | Ganho do Balanceamento | Validação vs CPU |
 |:---:|:---:|:---:|:---:|
-| **81,59x** | **105,49x** | **275,92x** | **0 divergências** |
+| **157,67x** | **230,80x** | **357,42x** | **0 divergências** |
+
+---
+
+**ADR: Aplicação C c/ paralelismo CUDA usando dataset real**
 
 </div>
 
----
 
 ## Status
 Aceito
@@ -71,9 +72,11 @@ Para demonstrar o impacto do particionamento de carga (*load balancing*) em GPU,
 
 | Versão | Threads Ativas | H2D (ms) | Cálculo GPU (ms) | D2H (ms) | Total (ms) | Speedup vs CPU |
 |:---|---:|---:|---:|---:|---:|---:|
-| CPU Sequencial (`app_sequencial.cu`) | 1 (CPU) | — | — | — | 50,171 | 1,00x |
-| GPU Desbalanceada (`app_paralelo_desbalanceado.cu`) | 33 | 0,097 | 169,542 | 0,054 | 169,693 | 0,30x |
-| **GPU Balanceada (`app_paralelo.cu`)** | **8.886** | **0,106** | **0,476** | **0,033** | **0,615** | **81,59x** |
+| CPU Sequencial (`app_sequencial.cu`) | 1 (CPU) | — | — | — | 73,863 | 1,00x |
+| GPU Desbalanceada (`app_paralelo_desbalanceado.cu`) | 33 | 0,098 | 167,116 | 0,059 | 167,273 | 0,44x |
+| **GPU Balanceada (`app_paralelo.cu`)** | **8.886** | **0,116** | **0,320** | **0,033** | **0,468** | **157,67x** |
+
+> **Nota sobre Eficiência e Superlinearidade:** Na estratégia balanceada, a eficiência de ocupação da grade atingiu **99,17%** (`8.886 / 8.960` threads ativas, próxima do limite linear ideal de `1`). a ocupação da grade fica no limite linear ideal, sem superlinearidade (E > 1).
 
 ---
 
@@ -83,6 +86,8 @@ Para demonstrar o impacto do particionamento de carga (*load balancing*) em GPU,
 PP_DatasetAppsGooglePlayStore
  ┣ /assets
  ┣ /docs
+ ┣ /utils
+ ┃ ┗ preparar_dados.py            # Script Python para limpar e gerar dados_playstore.txt localmente
  ┣ app_sequencial.cu              # Versão sequencial de referência (CPU)
  ┣ app_paralelo.cu                # Versão paralela balanceada (1 thread por app)
  ┣ app_paralelo_desbalanceado.cu  # Versão paralela desbalanceada (1 thread por categoria)
@@ -111,7 +116,12 @@ Caso `dados_playstore.txt` não esteja presente no diretório, os três programa
 
 ### Pelo terminal (Linux com GPU NVIDIA)
 
+Para usar o dataset real localmente, extraia o dataset.zip (deixando o `googleplaystore.csv` na raiz do projeto ou dentro de uma pasta dataset/) e gere o dados_playstore.txt com Python (pandas e numpy):
+
 ```bash
+# Preparar o dataset real (opcional — sem ele, os códigos usam dados simulados)
+python3 utils/preparar_dados.py
+
 # Compilar e executar a versão sequencial (gera referencia_cpu.txt)
 nvcc -O3 -arch=sm_75 app_sequencial.cu -o app_sequencial
 ./app_sequencial
