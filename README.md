@@ -76,7 +76,7 @@ Para demonstrar o impacto do particionamento de carga (*load balancing*) em GPU,
 | GPU Desbalanceada (`app_paralelo_desbalanceado.cu`) | 33 | 0,098 | 167,116 | 0,059 | 167,273 | 0,44x |
 | **GPU Balanceada (`app_paralelo.cu`)** | **8.886** | **0,116** | **0,320** | **0,033** | **0,468** | **157,67x** |
 
-> **Nota sobre Eficiência e Superlinearidade:** Na estratégia balanceada, a eficiência de ocupação da grade atingiu **99,17%** (`8.886 / 8.960` threads ativas, próxima do limite linear ideal de `1`). a ocupação da grade fica no limite linear ideal, sem superlinearidade (E > 1).
+> **Nota sobre Eficiência e Superlinearidade:** Na estratégia balanceada, a eficiência de ocupação da grade atingiu **99,17%** (`8.886 / 8.960` threads ativas), ficando próxima do limite linear ideal (`1`) e sem ocorrência de superlinearidade (`E > 1`), devido ao overhead das cópias PCIe (H2D/D2H) e da sincronização da grade.
 
 ---
 
